@@ -12,7 +12,7 @@ class WiFiGuardApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Wi-Fi Guard & Auto-Failover - Created by Dr. Alireza Kamali Dehkordi")
-        self.root.geometry("860x580")
+        self.root.geometry("890x580")
         self.root.configure(bg="#0b1120")
         icon_path = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "wifi_guard.ico")
         if os.path.exists(icon_path):
@@ -54,7 +54,7 @@ class WiFiGuardApp:
         hdr.pack(fill="x", padx=16, pady=(10, 6))
         tk.Label(
             hdr,
-            text="PYTHON WI-FI GUARD // SMART FAILOVER CONSOLE",
+            text="KAMALI WI-FI GUARD // SMART FAILOVER & ARP DEFENSE v2.0",
             font=("Consolas", 13, "bold"),
             fg="#38bdf8",
             bg="#0b1120",
@@ -96,23 +96,26 @@ class WiFiGuardApp:
 
         tk.Button(
             btns, text="Scan Nearby Wi-Fi", command=self.scan_networks,
-            bg="#0284c7", fg="#ffffff", font=("Consolas", 9, "bold"), padx=12, pady=5, relief="flat"
+            bg="#0284c7", fg="#ffffff", font=("Consolas", 9, "bold"), padx=9, pady=5, relief="flat"
         ).pack(side="left", padx=(0, 8))
 
         tk.Button(
             btns, text="Connect Selected", command=self.connect_selected,
-            bg="#16a34a", fg="#ffffff", font=("Consolas", 9, "bold"), padx=12, pady=5, relief="flat"
+            bg="#16a34a", fg="#ffffff", font=("Consolas", 9, "bold"), padx=9, pady=5, relief="flat"
         ).pack(side="left", padx=(0, 8))
 
         tk.Button(
             btns, text="Disconnect", command=self.disconnect_wifi,
-            bg="#dc2626", fg="#ffffff", font=("Consolas", 9, "bold"), padx=12, pady=5, relief="flat"
+            bg="#dc2626", fg="#ffffff", font=("Consolas", 9, "bold"), padx=9, pady=5, relief="flat"
         ).pack(side="left", padx=(0, 8))
 
         tk.Button(
             btns, text="Refresh Saved Profiles", command=self.refresh_saved_profiles,
-            bg="#334155", fg="#ffffff", font=("Consolas", 9, "bold"), padx=12, pady=5, relief="flat"
+            bg="#334155", fg="#ffffff", font=("Consolas", 9, "bold"), padx=9, pady=5, relief="flat"
         ).pack(side="left")
+        self.btn_voice = tk.Button(btns, text="Voice Alerts: ON", command=self.toggle_voice_alerts, bg="#1e293b", fg="#34d399", font=("Consolas", 9, "bold"), padx=9, pady=5, relief="flat")
+        self.btn_voice.pack(side="left", padx=(8, 0))
+        tk.Button(btns, text="ARP & LAN Audit", command=self.run_arp_lan_audit, bg="#1e293b", fg="#f59e0b", font=("Consolas", 9, "bold"), padx=9, pady=5, relief="flat").pack(side="left", padx=(8, 0))
 
         style = ttk.Style()
         style.theme_use("default")
@@ -137,6 +140,45 @@ class WiFiGuardApp:
         self.log_box = tk.Text(self.root, height=6, bg="#020617", fg="#94a3b8", font=("Consolas", 9), relief="flat", padx=10, pady=6)
         self.log_box.pack(fill="x", padx=16, pady=(0, 14))
         self.log("System initialized. Ready to scan and manage Wi-Fi connections.")
+
+
+    def _wifi_speak(self,msg):
+        if not getattr(self,'voice_alerts_on',True): return
+        import subprocess
+        if getattr(self,'_wifi_voice_proc',None) and self._wifi_voice_proc.poll() is None:
+            try: self._wifi_voice_proc.kill()
+            except Exception: pass
+        c=msg.replace(chr(34),'').replace(chr(39),'')
+        cmd=f'Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate=1; $s.Speak("{c}")'
+        self._wifi_voice_proc=subprocess.Popen(['PowerShell','-NoProfile','-Command',cmd],creationflags=0x08000000)
+    def toggle_voice_alerts(self):
+        self.voice_alerts_on=not getattr(self,'voice_alerts_on',True)
+        if hasattr(self,'btn_voice'): self.btn_voice.config(text='Voice Alerts: '+('ON' if self.voice_alerts_on else 'OFF'),fg='#34d399' if self.voice_alerts_on else '#8b949e')
+        if self.voice_alerts_on: self._wifi_speak('Wi-Fi Guard voice alerts enabled.')
+    def run_arp_lan_audit(self):
+        import subprocess,re as _r
+        self.log('[ARP SHIELD] Auditing gateway MAC & local LAN ARP table...')
+        try:
+            out=subprocess.check_output(['arp','-a'],text=True,creationflags=0x08000000)
+            mm={}; sp=False
+            for ip,mac,k in _r.findall(r'(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F-]{17})\s+(\w+)',out):
+                if mac.lower() in ('ff-ff-ff-ff-ff-ff','00-00-00-00-00-00') or ip.startswith(('224.','239.','255.')): continue
+                mm.setdefault(mac.lower(),[]).append(ip)
+                self.log(f'  LAN Host: {ip:15s} | MAC: {mac.upper()} | Type: {k}')
+            for mac,ips in mm.items():
+                if len(ips)>1: sp=True; self.log(f'[ALERT] Duplicate MAC {mac.upper()} across IPs {ips} - possible ARP spoofing!')
+            if sp: self._wifi_speak('Security alert! Duplicate MAC address detected on local network.')
+            else: self.log(f'[ARP SHIELD] Audit clean: {sum(len(v) for v in mm.values())} unique LAN hosts verified.'); self._wifi_speak('A R P security audit complete. Local network clean.')
+        except Exception as e: self.log(f'[ARP SHIELD] Audit error: {e}')
+    def _setup_system_tray(self):
+        try:
+            import pystray,os,threading; from PIL import Image
+        except Exception: return
+        img=Image.open('wifi_guard.ico').resize((64,64)) if os.path.exists('wifi_guard.ico') else Image.new('RGB',(64,64),'#38bdf8')
+        menu=pystray.Menu(pystray.MenuItem('Open Wi-Fi Guard Console',lambda i,it:self.root.after(0,lambda:(self.root.deiconify(),self.root.lift(),self.root.focus_force())),default=True),pystray.MenuItem('Run ARP & LAN Audit',lambda i,it:self.root.after(0,self.run_arp_lan_audit)),pystray.MenuItem('Exit Wi-Fi Guard',lambda i,it:(self._tray_icon.stop(),self.root.after(0,self.root.destroy))))
+        self._tray_icon=pystray.Icon('KamaliWiFiGuard',img,'Kamali Wi-Fi Guard v2.0 (Active)',menu)
+        threading.Thread(target=self._tray_icon.run,daemon=True).start()
+        self.root.protocol('WM_DELETE_WINDOW',lambda:(self.root.withdraw(),self.log('[TRAY] Minimized to Windows System Tray.')))
 
     def log(self, msg):
         ts = time.strftime("%H:%M:%S")
